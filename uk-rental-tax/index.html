@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swedish tax on UK rental</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 520px; margin: 2rem auto; padding: 0 1rem; color: #e8eefc; background: #0b1f3a; }
+  h1 { font-size: 1.3rem; color: #fecc02; }
+  label { display: block; margin: .8rem 0 .2rem; font-weight: 600; }
+  input, select { width: 100%; padding: .5rem; font-size: 1rem; box-sizing: border-box; color: #e8eefc; background: #12305a; border: 1px solid #2a528a; border-radius: 6px; }
+  input:focus, select:focus { outline: 2px solid #fecc02; }
+  table { width: 100%; border-collapse: collapse; margin-top: 1.2rem; }
+  td { padding: .4rem 0; border-bottom: 1px solid #2a528a; }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.total td { font-weight: 700; color: #fecc02; border-bottom: 2px solid #fecc02; }
+  small { color: #9db4d8; display: block; margin-top: 1rem; }
+  #monthly { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+  #monthly label { margin: 0; font-weight: 400; font-size: .8rem; color: #9db4d8; }
+  .sek { display: block; font-size: .8rem; color: #fecc02; text-align: right; min-height: 1.1em; }
+</style>
+</head>
+<body>
+<h1>Swedish tax on UK rental income</h1>
+<p>Skatteverket rules for a house or owner-flat: deduction of up to 40,000 SEK per year plus 20% of the rent, then 30% capital tax. Actual costs are not deductible. Assumes 100% ownership and no UK tax is paid.</p>
+
+<label>Rent per month (GBP) — change it in the month the rent changes, 0 if not let</label>
+<div id="monthly"></div>
+<p id="yearly" style="font-weight:700;color:#fecc02;margin:.6rem 0 0"></p>
+
+<label for="months">Months owned in the year (pro-rates the 40,000 SEK)</label>
+<input id="months" type="number" min="1" max="12" step="1" value="12">
+
+<label for="year">Year (GBP/SEK annual average)</label>
+<select id="year"></select>
+
+<label for="rate">GBP/SEK rate</label>
+<input id="rate" type="number" readonly>
+<small id="note"></small>
+
+<table id="out"></table>
+<small>General information, not tax advice. Rates: annual average of Riksbank daily GBP/SEK, pulled by scripts/update-rates.mjs. Verify before filing.</small>
+
+<script src="rates.js"></script>
+<script>
+const FIRST_YEAR = 2020, LAST_YEAR = 2040;
+const $ = (id) => document.getElementById(id);
+const f = (n) => Math.round(n).toLocaleString('en-US') + ' SEK';
+
+for (let y = FIRST_YEAR; y <= LAST_YEAR; y++) $('year').add(new Option(y, y));
+$('year').value = '2024';
+
+const years = Object.keys(RIKSBANK_RATES).map(Number);
+const LAST_KNOWN_YEAR = Math.max(...years);
+const rateFor = (y) => (RIKSBANK_RATES[y] ?? RIKSBANK_RATES[LAST_KNOWN_YEAR]).avg;
+const updateNote = () => {
+  const y = $('year').value, d = RIKSBANK_RATES[y];
+  $('note').textContent = d
+    ? `Riksbank annual average ${y} (${d.days} daily rates to ${d.to}). Not editable.`
+    : `No Riksbank data for ${y}: using the ${LAST_KNOWN_YEAR} average as an assumption. Not editable.`;
+};
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+$('monthly').innerHTML = MONTHS.map((m, i) => `<div><label for="m${i}">${m}</label><input id="m${i}" class="mrent" type="number" min="0" step="any" value="1000"><span id="s${i}" class="sek"></span></div>`).join('');
+const monthlyRents = () => MONTHS.map((_, i) => Number($('m' + i).value));
+
+// Inputs are saved per year in this browser's localStorage.
+const KEY = 'ukRentalTax.v1';
+const store = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+function saveYear() {
+  const all = store();
+  all[$('year').value] = { monthly: monthlyRents(), owned: $('months').value };
+  try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage unavailable */ }
+}
+function loadYear() {
+  const d = store()[$('year').value];
+  MONTHS.forEach((_, i) => { $('m' + i).value = d ? d.monthly[i] : 1000; });
+  $('months').value = d ? d.owned : 12;
+}
+
+function loadRate() { loadYear(); $('rate').value = rateFor($('year').value).toFixed(4); updateNote(); render(); }
+function render() {
+  const fx = Number($('rate').value);
+  const share = 1; // ownership fixed at 100%
+  const months = Number($('months').value);
+  const gbp = monthlyRents();
+  const rentGbp = gbp.reduce((s, v) => s + v, 0);
+  $('yearly').textContent = `Yearly rent: ${rentGbp.toLocaleString('en-US', { maximumFractionDigits: 2 })} GBP = ${f(rentGbp * fx)}`;
+  gbp.forEach((v, i) => { $('s' + i).textContent = v > 0 && fx > 0 ? f(v * fx) : ''; });
+  const rent = rentGbp * fx * share;
+  if (!(fx > 0) || gbp.some((v) => !(v >= 0)) || !(months >= 1 && months <= 12)) { $('out').textContent = ''; return; }
+  const standard = Math.min(40000 * (months / 12) * share, rent);
+  const rentDeduction = 0.2 * rent;
+  const taxable = Math.max(0, rent - Math.min(standard + rentDeduction, rent));
+  const gbpFmt = rentGbp.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const rows = [
+    [`Yearly rent: ${gbpFmt} GBP × ${fx.toFixed(4)}`, f(rent)],
+    [`Standard deduction: 40,000 × ${months}/12`, '− ' + f(standard)],
+    ['20% of rent deduction: 20% × ' + f(rent), '− ' + f(rentDeduction)],
+    ['Taxable surplus → enter in Section 7.3', f(taxable)],
+  ];
+  $('out').innerHTML = rows.map(([a, b], i) => `<tr${i === 3 ? ' class="total"' : ''}><td>${a}</td><td>${b}</td></tr>`).join('')
+    + `<tr><td>Swedish tax: 30% × ${f(taxable)}</td><td>${f(taxable * 0.3)}</td></tr>`;
+}
+
+$('year').addEventListener('change', loadRate);
+$('monthly').addEventListener('input', () => { saveYear(); render(); });
+$('months').addEventListener('input', () => { saveYear(); render(); });
+loadRate();
+</script>
+</body>
+</html>
