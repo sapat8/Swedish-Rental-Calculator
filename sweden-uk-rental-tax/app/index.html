@@ -15,8 +15,8 @@
   td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
   tr.total td { font-weight: 700; color: #fecc02; border-bottom: 2px solid #fecc02; }
   small { color: #9db4d8; display: block; margin-top: 1rem; }
-  #monthly { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
-  #monthly label { margin: 0; font-weight: 400; font-size: .8rem; color: #9db4d8; }
+  #monthly, #fees { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+  #monthly label, #fees label { margin: 0; font-weight: 400; font-size: .8rem; color: #9db4d8; }
   .sek { display: block; font-size: .8rem; color: #fecc02; text-align: right; min-height: 1.1em; }
 </style>
 </head>
@@ -27,6 +27,10 @@
 <label>Rent per month (GBP) — change it in the month the rent changes, 0 if not let</label>
 <div id="monthly"></div>
 <p id="yearly" style="font-weight:700;color:#fecc02;margin:.6rem 0 0"></p>
+
+<label>Letting agent fees per month (GBP, optional) — for information only, not deductible</label>
+<div id="fees"></div>
+<p id="yearlyFees" style="font-weight:700;color:#fecc02;margin:.6rem 0 0"></p>
 
 <label for="months">Months owned in the year (pro-rates the 40,000 SEK)</label>
 <input id="months" type="number" min="1" max="12" step="1" value="12">
@@ -62,18 +66,20 @@ const updateNote = () => {
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 $('monthly').innerHTML = MONTHS.map((m, i) => `<div><label for="m${i}">${m}</label><input id="m${i}" class="mrent" type="number" min="0" step="any" value="1000"><span id="s${i}" class="sek"></span></div>`).join('');
 const monthlyRents = () => MONTHS.map((_, i) => Number($('m' + i).value));
+$('fees').innerHTML = MONTHS.map((m, i) => `<div><label for="f${i}">${m}</label><input id="f${i}" type="number" min="0" step="any" value="0"><span id="fs${i}" class="sek"></span></div>`).join('');
+const monthlyFees = () => MONTHS.map((_, i) => Number($('f' + i).value));
 
 // Inputs are saved per year in this browser's localStorage.
 const KEY = 'ukRentalTax.v1';
 const store = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 function saveYear() {
   const all = store();
-  all[$('year').value] = { monthly: monthlyRents(), owned: $('months').value };
+  all[$('year').value] = { monthly: monthlyRents(), fees: monthlyFees(), owned: $('months').value };
   try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage unavailable */ }
 }
 function loadYear() {
   const d = store()[$('year').value];
-  MONTHS.forEach((_, i) => { $('m' + i).value = d ? d.monthly[i] : 1000; });
+  MONTHS.forEach((_, i) => { $('m' + i).value = d ? d.monthly[i] : 1000; $('f' + i).value = d?.fees ? d.fees[i] : 0; });
   $('months').value = d ? d.owned : 12;
 }
 
@@ -86,8 +92,12 @@ function render() {
   const rentGbp = gbp.reduce((s, v) => s + v, 0);
   $('yearly').textContent = `Yearly rent: ${rentGbp.toLocaleString('en-US', { maximumFractionDigits: 2 })} GBP = ${f(rentGbp * fx)}`;
   gbp.forEach((v, i) => { $('s' + i).textContent = v > 0 && fx > 0 ? f(v * fx) : ''; });
+  const feesGbp = monthlyFees();
+  const feeTotalGbp = feesGbp.reduce((s, v) => s + v, 0);
+  $('yearlyFees').textContent = `Yearly agent fees: ${feeTotalGbp.toLocaleString('en-US', { maximumFractionDigits: 2 })} GBP = ${f(feeTotalGbp * fx)}`;
+  feesGbp.forEach((v, i) => { $('fs' + i).textContent = v > 0 && fx > 0 ? f(v * fx) : ''; });
   const rent = rentGbp * fx * share;
-  if (!(fx > 0) || gbp.some((v) => !(v >= 0)) || !(months >= 1 && months <= 12)) { $('out').textContent = ''; return; }
+  if (!(fx > 0) || gbp.some((v) => !(v >= 0)) || feesGbp.some((v) => !(v >= 0)) || !(months >= 1 && months <= 12)) { $('out').textContent = ''; return; }
   const standard = Math.min(40000 * (months / 12) * share, rent);
   const rentDeduction = 0.2 * rent;
   const taxable = Math.max(0, rent - Math.min(standard + rentDeduction, rent));
@@ -99,11 +109,13 @@ function render() {
     ['Taxable surplus → enter in Section 7.3', f(taxable)],
   ];
   $('out').innerHTML = rows.map(([a, b], i) => `<tr${i === 3 ? ' class="total"' : ''}><td>${a}</td><td>${b}</td></tr>`).join('')
-    + `<tr><td>Swedish tax: 30% × ${f(taxable)}</td><td>${f(taxable * 0.3)}</td></tr>`;
+    + `<tr><td>Swedish tax: 30% × ${f(taxable)}</td><td>${f(taxable * 0.3)}</td></tr>`
+    + `<tr><td>Cash left: rent − agent fees − Swedish tax (fees not deductible)</td><td>${f(rent - feeTotalGbp * fx - taxable * 0.3)}</td></tr>`;
 }
 
 $('year').addEventListener('change', loadRate);
 $('monthly').addEventListener('input', () => { saveYear(); render(); });
+$('fees').addEventListener('input', () => { saveYear(); render(); });
 $('months').addEventListener('input', () => { saveYear(); render(); });
 loadRate();
 </script>
