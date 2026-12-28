@@ -27,14 +27,6 @@
 <h1>Swedish tax on UK rental income</h1>
 <p>Skatteverket rules for a house or owner-flat: deduction of up to 40,000 SEK per year plus 20% of the rent, then 30% capital tax. Actual costs are not deductible. Assumes 100% ownership and no UK tax is paid.</p>
 
-<label>Rent per month (GBP) — change it in the month the rent changes, 0 if not let</label>
-<div id="monthly"></div>
-<p id="yearly" style="font-weight:700;color:#fecc02;margin:.6rem 0 0"></p>
-
-<label>Letting agent fees per month (GBP, optional) — for information only, not deductible</label>
-<div id="fees"></div>
-<p id="yearlyFees" style="font-weight:700;color:#fecc02;margin:.6rem 0 0"></p>
-
 <label for="months">Months owned in the year (pro-rates the 40,000 SEK)</label>
 <input id="months" type="number" min="1" max="12" step="1" value="12">
 
@@ -44,6 +36,14 @@
 <label for="rate">GBP/SEK rate</label>
 <input id="rate" type="number" readonly>
 <small id="note"></small>
+<label>Rent per month (GBP) — change it in the month the rent changes, 0 if not let</label>
+<div id="monthly"></div>
+<p id="yearly" style="font-weight:700;color:#fecc02;margin:.6rem 0 0"></p>
+
+<label>Letting agent fees per month (GBP, optional) — for information only, not deductible</label>
+<div id="fees"></div>
+<p id="yearlyFees" style="font-weight:700;color:#fecc02;margin:.6rem 0 0"></p>
+
 
 <table id="out"></table>
 <p>
