@@ -20,6 +20,13 @@
   #rate, #months, #year { max-width: 260px; }
   @media (min-width: 800px) { #monthly { grid-template-columns: repeat(6, 1fr); } }
   @media (max-width: 799px) { body { margin: 1rem auto; padding: 0 1rem; } }
+  #tabs { display: flex; gap: .5rem; margin-top: 1rem; }
+  #tabs button { padding: .5rem 1.2rem; font-size: 1rem; color: #e8eefc; background: #12305a; border: 1px solid #2a528a; border-radius: 6px; cursor: pointer; }
+  #tabs button.active { color: #0b1f3a; background: #fecc02; border-color: #fecc02; font-weight: 700; }
+  #histTable th { text-align: right; padding: .4rem .5rem; color: #fecc02; border-bottom: 2px solid #fecc02; }
+  #histTable th:first-child, #histTable td:first-child { text-align: left; }
+  #histTable td { text-align: right; padding: .4rem .5rem; }
+  #histTable button { color: #e8eefc; background: #12305a; border: 1px solid #2a528a; border-radius: 6px; cursor: pointer; padding: .25rem .7rem; }
   .sek { display: block; font-size: .8rem; color: #fecc02; text-align: right; min-height: 1.1em; }
 </style>
 </head>
@@ -27,6 +34,12 @@
 <h1>Swedish tax on UK rental income</h1>
 <p>Skatteverket rules for a house or owner-flat: deduction of up to 40,000 SEK per year plus 20% of the rent, then 30% capital tax. Actual costs are not deductible. Assumes 100% ownership and no UK tax is paid.</p>
 
+<div id="tabs">
+  <button id="tabCalc" type="button" class="active">Calculator</button>
+  <button id="tabHist" type="button">History</button>
+</div>
+
+<div id="calc">
 <label for="months">Months owned in the year (pro-rates the 40,000 SEK)</label>
 <input id="months" type="number" min="1" max="12" step="1" value="12">
 
@@ -42,6 +55,15 @@
 
 
 <table id="out"></table>
+</div>
+
+<div id="hist" hidden>
+  <p id="histEmpty">No years saved yet. Enter rent in the Calculator tab and the year appears here.</p>
+  <table id="histTable">
+    <thead><tr><th>Year</th><th>Rent</th><th>Section 7.3 surplus</th><th>Swedish tax</th><th></th></tr></thead>
+    <tbody id="histBody"></tbody>
+  </table>
+</div>
 <p>
   <button id="exp" type="button">Export saved data</button>
   <button id="imp" type="button">Import saved data</button>
@@ -112,6 +134,38 @@ function render() {
     + `<tr><td>Swedish tax: 30% × ${f(taxable)}</td><td>${f(taxable * 0.3)}</td></tr>`;
 }
 
+function showTab(name) {
+  const hist = name === 'hist';
+  $('calc').hidden = hist;
+  $('hist').hidden = !hist;
+  $('tabCalc').classList.toggle('active', !hist);
+  $('tabHist').classList.toggle('active', hist);
+  if (hist) renderHistory();
+}
+function renderHistory() {
+  const all = store();
+  const sum = (a) => (Array.isArray(a) ? a : []).reduce((s, v) => s + (Number(v) || 0), 0);
+  const ys = Object.keys(all).filter((y) => sum(all[y].monthly) > 0).sort();
+  $('histEmpty').hidden = ys.length > 0;
+  $('histTable').hidden = ys.length === 0;
+  $('histBody').innerHTML = ys.map((y) => {
+    const d = all[y], fx = rateFor(y);
+    const rent = sum(d.monthly) * fx;
+    const owned = Number(d.owned) || 12;
+    const taxable = Math.max(0, rent - Math.min(40000 * (owned / 12) + 0.2 * rent, rent));
+    return `<tr><td>${y}</td><td>${f(rent)}</td><td>${f(taxable)}</td><td>${f(taxable * 0.3)}</td><td><button type="button" data-year="${y}">Open</button></td></tr>`;
+  }).join('');
+}
+$('tabCalc').addEventListener('click', () => showTab('calc'));
+$('tabHist').addEventListener('click', () => showTab('hist'));
+$('histBody').addEventListener('click', (e) => {
+  const y = e.target.dataset.year;
+  if (!y) return;
+  $('year').value = y;
+  loadRate();
+  showTab('calc');
+});
+
 $('exp').addEventListener('click', () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(store(), null, 2)], { type: 'application/json' }));
@@ -129,6 +183,7 @@ $('impFile').addEventListener('change', async (e) => {
     if (!ok) throw new Error('bad format');
     localStorage.setItem(KEY, JSON.stringify({ ...store(), ...data }));
     loadRate();
+    if (!$('hist').hidden) renderHistory();
     $('ioMsg').textContent = ' Imported.';
   } catch { $('ioMsg').textContent = ' Import failed: not a valid export file.'; }
   e.target.value = '';
