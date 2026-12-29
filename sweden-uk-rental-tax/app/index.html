@@ -49,6 +49,7 @@
 <label for="rate">GBP/SEK rate</label>
 <input id="rate" type="number" readonly>
 <small id="note"></small>
+<button id="updRates" type="button">Update rates</button> <span id="rateMsg"></span>
 <label>Rent per month (GBP) — change it in the month the rent changes, 0 if not let</label>
 <div id="monthly"></div>
 <p id="yearly" style="font-weight:700;color:#fecc02;margin:.6rem 0 0"></p>
@@ -67,10 +68,11 @@
 <p>
   <button id="exp" type="button">Export saved data</button>
   <button id="imp" type="button">Import saved data</button>
+  <button id="folder" type="button">Auto-save to a folder (OneDrive)…</button>
   <input id="impFile" type="file" accept="application/json" hidden>
   <span id="ioMsg"></span>
 </p>
-<small>Your figures are stored only in this browser. Export to a file and import it on another machine.</small>
+<small id="folderNote">Your figures are stored in this browser. Export/import moves them manually; choose a folder (for example your OneDrive "Rental Tool" folder) to save automatically on every change. Works in Chrome and Edge.</small>
 <small>General information, not tax advice. Rates: annual average of Riksbank daily GBP/SEK, pulled by scripts/update-rates.mjs. Verify before filing.</small>
 
 <script src="rates.js"></script>
@@ -82,15 +84,33 @@ const f = (n) => Math.round(n).toLocaleString('en-US') + ' SEK';
 for (let y = FIRST_YEAR; y <= LAST_YEAR; y++) $('year').add(new Option(y, y));
 $('year').value = '2024';
 
-const years = Object.keys(RIKSBANK_RATES).map(Number);
-const LAST_KNOWN_YEAR = Math.max(...years);
-const rateFor = (y) => (RIKSBANK_RATES[y] ?? RIKSBANK_RATES[LAST_KNOWN_YEAR]).avg;
+const lastKnownYear = () => Math.max(...Object.keys(RIKSBANK_RATES).map(Number));
+const rateFor = (y) => (RIKSBANK_RATES[y] ?? RIKSBANK_RATES[lastKnownYear()]).avg;
 const updateNote = () => {
   const y = $('year').value, d = RIKSBANK_RATES[y];
   $('note').textContent = d
     ? `Riksbank annual average ${y} (${d.days} daily rates to ${d.to}). Not editable.`
-    : `No Riksbank data for ${y}: using the ${LAST_KNOWN_YEAR} average as an assumption. Not editable.`;
+    : `No Riksbank data for ${y}: using the ${lastKnownYear()} average as an assumption. Not editable.`;
 };
+// Browsers cannot call the Riksbank API directly (no CORS), so the button pulls the latest rates.js,
+// which a daily GitHub job refreshes from the Riksbank.
+const RATES_URL = 'https://sapat8.github.io/Swedish-Rental-Calculator/sweden-uk-rental-tax/app/rates.js';
+$('updRates').addEventListener('click', async () => {
+  const msg = $('rateMsg');
+  msg.textContent = 'Updating…';
+  try {
+    const res = await fetch(`${RATES_URL}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const m = (await res.text()).match(/const RIKSBANK_RATES = (\{[\s\S]*?\});/);
+    if (!m) throw new Error('unexpected file format');
+    const fresh = JSON.parse(m[1]);
+    const before = JSON.stringify(RIKSBANK_RATES);
+    Object.keys(RIKSBANK_RATES).forEach((k) => delete RIKSBANK_RATES[k]);
+    Object.assign(RIKSBANK_RATES, fresh);
+    loadRate();
+    msg.textContent = before === JSON.stringify(RIKSBANK_RATES) ? 'Rates are already up to date.' : 'Rates updated.';
+  } catch (e) { msg.textContent = 'Could not update rates: ' + e.message; }
+});
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 $('monthly').innerHTML = MONTHS.map((m, i) => `<div><label for="m${i}">${m}</label><input id="m${i}" class="mrent" type="number" min="0" step="any" value="1000"><span id="s${i}" class="sek"></span></div>`).join('');
 const monthlyRents = () => MONTHS.map((_, i) => Number($('m' + i).value));
@@ -100,8 +120,9 @@ const KEY = 'ukRentalTax.v1';
 const store = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
 function saveYear() {
   const all = store();
-  all[$('year').value] = { monthly: monthlyRents(), owned: $('months').value };
+  all[$('year').value] = { monthly: monthlyRents(), owned: $('months').value, updated: Date.now() };
   try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage unavailable */ }
+  scheduleFolderWrite();
 }
 function loadYear() {
   const d = store()[$('year').value];
@@ -181,13 +202,80 @@ $('impFile').addEventListener('change', async (e) => {
     const data = JSON.parse(await file.text());
     const ok = data && typeof data === 'object' && Object.values(data).every((d) => Array.isArray(d.monthly) && d.monthly.length === 12);
     if (!ok) throw new Error('bad format');
-    localStorage.setItem(KEY, JSON.stringify({ ...store(), ...data }));
+    const merged = mergeStores(store(), data);
+    localStorage.setItem(KEY, JSON.stringify(merged));
     loadRate();
     if (!$('hist').hidden) renderHistory();
+    scheduleFolderWrite();
     $('ioMsg').textContent = ' Imported.';
   } catch { $('ioMsg').textContent = ' Import failed: not a valid export file.'; }
   e.target.value = '';
 });
+
+// Auto-save: the chosen folder's handle is kept in IndexedDB; the data file is rewritten on every change.
+const FILE_NAME = 'swedish-rental-calculator-data.json';
+const validStore = (d) => d && typeof d === 'object' && Object.values(d).every((v) => Array.isArray(v.monthly) && v.monthly.length === 12);
+const mergeStores = (a, b) => {
+  const out = { ...a };
+  for (const [y, v] of Object.entries(b)) if (!out[y] || (v.updated || 0) > (out[y].updated || 0)) out[y] = v;
+  return out;
+};
+const idb = () => new Promise((res, rej) => {
+  const r = indexedDB.open('ukRentalTax.folder', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('h');
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+});
+const idbGet = async () => { const db = await idb(); return new Promise((res) => { const q = db.transaction('h').objectStore('h').get('dir'); q.onsuccess = () => res(q.result); q.onerror = () => res(undefined); }); };
+const idbSet = async (h) => { const db = await idb(); return new Promise((res) => { const t = db.transaction('h', 'readwrite'); t.objectStore('h').put(h, 'dir'); t.oncomplete = () => res(); }); };
+let dirHandle = null, writeTimer = null;
+const setFolderMsg = (t) => { $('ioMsg').textContent = t ? ' ' + t : ''; };
+async function writeToFolder() {
+  if (!dirHandle) return;
+  try {
+    const fh = await dirHandle.getFileHandle(FILE_NAME, { create: true });
+    const w = await fh.createWritable();
+    await w.write(JSON.stringify(store(), null, 2));
+    await w.close();
+    setFolderMsg(`Saved to folder "${dirHandle.name}" at ${new Date().toLocaleTimeString()}.`);
+  } catch (e) { setFolderMsg('Could not save to the folder: ' + e.message); }
+}
+function scheduleFolderWrite() { clearTimeout(writeTimer); writeTimer = setTimeout(writeToFolder, 500); }
+async function syncWithFolder() {
+  try {
+    const fh = await dirHandle.getFileHandle(FILE_NAME);
+    const data = JSON.parse(await (await fh.getFile()).text());
+    if (validStore(data)) {
+      localStorage.setItem(KEY, JSON.stringify(mergeStores(store(), data)));
+      loadRate();
+      if (!$('hist').hidden) renderHistory();
+    }
+  } catch { /* no file yet */ }
+  await writeToFolder();
+}
+async function pickFolder() {
+  const h = await window.showDirectoryPicker({ mode: 'readwrite', id: 'rental-tool' });
+  dirHandle = h;
+  await idbSet(h);
+}
+$('folder').addEventListener('click', async () => {
+  if (!window.showDirectoryPicker) { setFolderMsg('This browser cannot auto-save to a folder. Use Chrome or Edge.'); return; }
+  try {
+    if (dirHandle && (await dirHandle.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+      // browsers need one click to re-grant access to a remembered folder
+      if ((await dirHandle.requestPermission({ mode: 'readwrite' })) !== 'granted') return;
+    } else await pickFolder();
+    $('folder').textContent = 'Change folder…';
+    await syncWithFolder();
+  } catch (e) { if (e.name !== 'AbortError') setFolderMsg('Folder not connected: ' + e.message); }
+});
+(async () => {
+  if (!window.showDirectoryPicker) { $('folder').hidden = true; return; }
+  try { dirHandle = (await idbGet()) || null; } catch { dirHandle = null; }
+  if (!dirHandle) return;
+  if ((await dirHandle.queryPermission({ mode: 'readwrite' })) === 'granted') { $('folder').textContent = 'Change folder…'; await syncWithFolder(); }
+  else $('folder').textContent = 'Reconnect folder "' + dirHandle.name + '"';
+})();
 $('year').addEventListener('change', loadRate);
 $('monthly').addEventListener('input', () => { saveYear(); render(); });
 $('months').addEventListener('input', () => { saveYear(); render(); });
