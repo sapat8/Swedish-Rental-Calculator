@@ -66,13 +66,10 @@
   </table>
 </div>
 <p>
-  <button id="exp" type="button">Export saved data</button>
-  <button id="imp" type="button">Import saved data</button>
   <button id="folder" type="button">Auto-save to a folder (OneDrive)…</button>
-  <input id="impFile" type="file" accept="application/json" hidden>
   <span id="ioMsg"></span>
 </p>
-<small id="folderNote">Your figures are stored in this browser. Export/import moves them manually; choose a folder (for example your OneDrive "Rental Tool" folder) to save automatically on every change. Works in Chrome and Edge.</small>
+<small id="folderNote">Your figures are stored in this browser. Choose a folder (for example your OneDrive "Rental Tool" folder) to save automatically on every change and to use the same figures on other machines. Works in Chrome and Edge.</small>
 <small>General information, not tax advice. Rates: annual average of Riksbank daily GBP/SEK, pulled by scripts/update-rates.mjs. Verify before filing.</small>
 
 <script src="rates.js"></script>
@@ -185,31 +182,6 @@ $('histBody').addEventListener('click', (e) => {
   $('year').value = y;
   loadRate();
   showTab('calc');
-});
-
-$('exp').addEventListener('click', () => {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(store(), null, 2)], { type: 'application/json' }));
-  a.download = 'swedish-rental-calculator-data.json';
-  a.click();
-  URL.revokeObjectURL(a.href);
-});
-$('imp').addEventListener('click', () => $('impFile').click());
-$('impFile').addEventListener('change', async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
-  try {
-    const data = JSON.parse(await file.text());
-    const ok = data && typeof data === 'object' && Object.values(data).every((d) => Array.isArray(d.monthly) && d.monthly.length === 12);
-    if (!ok) throw new Error('bad format');
-    const merged = mergeStores(store(), data);
-    localStorage.setItem(KEY, JSON.stringify(merged));
-    loadRate();
-    if (!$('hist').hidden) renderHistory();
-    scheduleFolderWrite();
-    $('ioMsg').textContent = ' Imported.';
-  } catch { $('ioMsg').textContent = ' Import failed: not a valid export file.'; }
-  e.target.value = '';
 });
 
 // Auto-save: the chosen folder's handle is kept in IndexedDB; the data file is rewritten on every change.
