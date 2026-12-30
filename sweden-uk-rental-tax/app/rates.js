@@ -31,9 +31,9 @@ const RIKSBANK_RATES = {
     "to": "2025-12-30"
   },
   "2026": {
-    "avg": 12.7962,
-    "days": 249,
-    "to": "2026-12-28"
+    "avg": 12.7989,
+    "days": 250,
+    "to": "2026-12-29"
   }
 };
-const RATES_UPDATED = '2026-12-29';
+const RATES_UPDATED = '2026-12-30';
